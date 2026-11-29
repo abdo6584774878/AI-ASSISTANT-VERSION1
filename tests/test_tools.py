@@ -1,5 +1,8 @@
+import pytest
+
 from assistant.tools import TOOLS
 from assistant.tools.executor import execute_tool
+from assistant.tools.policy import PolicyContext, ToolPolicyError
 
 
 def test_tools_registry_contains_calculator():
@@ -11,41 +14,66 @@ def test_tools_registry_contains_datetime():
 
 
 def test_execute_calculator():
-    result = execute_tool("calculator", {"expression": "2 + 5"})
+    result = execute_tool(
+        "calculator",
+        {"expression": "2 + 5"},
+        PolicyContext(),
+    )
 
     assert result == 7
 
 
 def test_execute_datetime():
-    result = execute_tool("datetime", {})
+    result = execute_tool(
+        "datetime",
+        {},
+        PolicyContext(),
+    )
 
     assert isinstance(result, str)
 
 
 def test_execute_unknown_tool():
-    try:
-        execute_tool("unknown_tool", {})
-    except ValueError as error:
-        assert str(error) == "Unknown tool: unknown_tool"
-    else:
-        raise AssertionError("execute_tool should raise ValueError")
+    with pytest.raises(ToolPolicyError):
+        execute_tool(
+            "unknown_tool",
+            {},
+            PolicyContext(),
+        )
 
 
-def test_execute_tool_passes_arguments():
-    original = TOOLS["calculator"]
-
+def test_execute_tool_passes_arguments(monkeypatch):
     captured = {}
 
     def fake_calculator(expression):
         captured["expression"] = expression
         return 42
 
-    TOOLS["calculator"] = fake_calculator
+    monkeypatch.setitem(TOOLS, "calculator", fake_calculator)
 
-    try:
-        result = execute_tool("calculator", {"expression": "6 * 7"})
-    finally:
-        TOOLS["calculator"] = original
+    result = execute_tool(
+        "calculator",
+        {"expression": "6 * 7"},
+        PolicyContext(),
+    )
 
     assert captured["expression"] == "6 * 7"
     assert result == 42
+
+
+def test_denied_tool_is_never_executed(monkeypatch):
+    calls = []
+
+    def forbidden_tool():
+        calls.append("executed")
+
+    monkeypatch.setitem(TOOLS, "forbidden_tool", forbidden_tool)
+
+    with pytest.raises(ToolPolicyError):
+        execute_tool(
+            "forbidden_tool",
+            {},
+            PolicyContext(),
+        )
+
+    assert calls == []

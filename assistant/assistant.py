@@ -13,7 +13,7 @@ from assistant.history import memory_to_gemini_history
 
 from assistant.tools.executor import execute_tool
 from assistant.tools.definitions import calculator_tool
-
+from assistant.tools.policy import PolicyContext
 logger = logging.getLogger(__name__)
 
 
@@ -221,10 +221,9 @@ class AIAssistant(BaseAssistant):
 
         return any(message_lower.startswith(trigger) for trigger in memory_triggers)
 
-    def _execute_tool_call(self, name, arguments):
+    def _execute_tool_call(self, name, arguments, context):
         arguments = arguments or {}
-
-        return execute_tool(name, arguments)
+        return execute_tool(name, arguments, context)
 
     def send_message(self, message):
         try:
@@ -260,23 +259,23 @@ class AIAssistant(BaseAssistant):
 
             return "An error occurred while processing your message."
 
-    def _handle_tool_call(self, function_call):
+    
+    def _handle_tool_call(self, function_call, context):
         try:
-            result = self._execute_tool_call(function_call.name, function_call.args)
+            result = self._execute_tool_call(
+                function_call.name, function_call.args, context
+            )
         except Exception as error:
             logger.error("Tool execution failed: %s", error)
-
             result = {"error": str(error)}
         return types.Part.from_function_response(
-           name=function_call.name,
-           response={
-               "result" : result
-           }
+            name=function_call.name,
+            response={"result": result},
         )
 
-    def _handle_tool_calls(self, function_calls):
+    def _handle_tool_calls(self, function_calls, context):
         return [
-            self._handle_tool_call(function_call)
+            self._handle_tool_call(function_call, context)
             for function_call in function_calls
         ]
 
@@ -296,7 +295,7 @@ class AIAssistant(BaseAssistant):
             )
 
             response_parts = []
-
+            context = PolicyContext()
             # First Gemini response
             response = self.chat.send_message(prompt)
 
@@ -316,7 +315,7 @@ class AIAssistant(BaseAssistant):
 
             # Gemini requested a tool
             else:
-                tool_responses = self._handle_tool_calls(function_calls)
+                tool_responses = self._handle_tool_calls(function_calls, context)
 
                 # Send tool results back to Gemini
                 final_response = self.chat.send_message(tool_responses)

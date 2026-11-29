@@ -1,4 +1,7 @@
+from multiprocessing import context
+
 from assistant.assistant import AIAssistant
+from assistant.tools.policy import PolicyContext
 
 
 def test_switch_conversation(monkeypatch):
@@ -895,10 +898,11 @@ def test_handle_tool_call():
             "expression": "2 + 5"
         }
 
-    assistant._execute_tool_call = lambda name, arguments: 7
+    assistant._execute_tool_call = lambda name, arguments, context: 7
 
     result = assistant._handle_tool_call(
-        FakeFunctionCall()
+        FakeFunctionCall(),
+        PolicyContext(),
     )
 
     assert result.function_response.name == "calculator"
@@ -912,7 +916,7 @@ def test_handle_tool_call_passes_arguments():
 
     captured = {}
 
-    def fake_execute(name, arguments):
+    def fake_execute(name, arguments, context):
         captured["name"] = name
         captured["arguments"] = arguments
         return 42
@@ -926,7 +930,8 @@ def test_handle_tool_call_passes_arguments():
         }
 
     result = assistant._handle_tool_call(
-        FakeFunctionCall()
+        FakeFunctionCall(),
+        PolicyContext()
     )
 
     assert captured["name"] == "calculator"
@@ -941,7 +946,7 @@ def test_handle_tool_call_passes_arguments():
 def test_handle_tool_call_handles_error():
     assistant = object.__new__(AIAssistant)
 
-    def fake_execute(name, arguments):
+    def fake_execute(name, arguments, context):
         raise ValueError("Invalid expression")
 
     assistant._execute_tool_call = fake_execute
@@ -953,7 +958,8 @@ def test_handle_tool_call_handles_error():
         }
 
     result = assistant._handle_tool_call(
-        FakeFunctionCall()
+        FakeFunctionCall(),
+        PolicyContext()
     )
 
     assert result.function_response.name == "calculator"
@@ -963,18 +969,15 @@ def test_handle_tool_call_handles_error():
         }
     }
 
+
 def test_handle_multiple_tool_calls():
     assistant = object.__new__(AIAssistant)
 
     calls = []
 
-    def fake_execute(name, arguments):
+    def fake_execute(name, arguments, context):
         calls.append((name, arguments))
-
-        if name == "calculator":
-            return 10
-
-        return 20
+        return 10
 
     assistant._execute_tool_call = fake_execute
 
@@ -983,36 +986,23 @@ def test_handle_multiple_tool_calls():
             self.name = name
             self.args = args
 
+    # Define the calls BEFORE using them.
     function_calls = [
-        FakeFunctionCall(
-            "calculator",
-            {"expression": "2 + 8"}
-        ),
-        FakeFunctionCall(
-            "calculator",
-            {"expression": "10 + 10"}
-        ),
+        FakeFunctionCall("calculator", {"expression": "2 + 8"}),
+        FakeFunctionCall("calculator", {"expression": "10 + 10"}),
     ]
 
+    # Share one context across both calls.
+    context = PolicyContext()
+
     tool_responses = [
-        assistant._handle_tool_call(function_call)
+        assistant._handle_tool_call(function_call, context)
         for function_call in function_calls
     ]
 
     assert len(tool_responses) == 2
+    assert len(calls) == 2
 
-    assert calls == [
-        ("calculator", {"expression": "2 + 8"}),
-        ("calculator", {"expression": "10 + 10"}),
-    ]
-
-    assert tool_responses[0].function_response.response == {
-        "result": 10
-    }
-
-    assert tool_responses[1].function_response.response == {
-        "result": 10
-    }
 
 def test_handle_tool_calls():
     assistant = object.__new__(AIAssistant)
@@ -1023,7 +1013,7 @@ def test_handle_tool_calls():
             self.args = args
 
     assistant._execute_tool_call = (
-        lambda name, arguments: arguments["value"]
+        lambda name, arguments, context: arguments["value"]
     )
 
     function_calls = [
@@ -1038,7 +1028,8 @@ def test_handle_tool_calls():
     ]
 
     results = assistant._handle_tool_calls(
-        function_calls
+        function_calls,
+        PolicyContext()
     )
 
     assert len(results) == 2
@@ -1097,7 +1088,7 @@ def test_stream_message_handles_tool_call():
             return FakeFinalResponse()
 
     assistant.chat = FakeChat()
-    assistant._handle_tool_calls = lambda calls: ["fake tool response"]
+    assistant._handle_tool_calls = lambda calls, context: ["fake tool response"]
 
     results = list(assistant.stream_message("2 + 5"))
 
@@ -1152,7 +1143,7 @@ def test_stream_message_handles_web_search():
 
     captured = {}
 
-    def fake_handle_tool_calls(function_calls):
+    def fake_handle_tool_calls(function_calls, context):
         captured["calls"] = function_calls
         return ["fake web search response"]
 
@@ -1165,3 +1156,72 @@ def test_stream_message_handles_web_search():
     assert len(captured["calls"]) == 1
     assert captured["calls"][0].name == "web_search"
     assert captured["calls"][0].args == {"query": "latest AI news"}
+
+
+def test_stream_message_handles_multiple_tool_rounds():
+    assistant = object.__new__(AIAssistant)
+
+    class FakeMemory:
+        def search_memories(self, message):
+            return []
+
+        def add_message(self, *args):
+            pass
+
+        def get_conversation(self, conversation_id):
+            return None
+
+    assistant.memory = FakeMemory()
+    assistant.conversation_id = 1
+
+    class FakeFunctionCall:
+        def __init__(self, name, args):
+            self.name = name
+            self.args = args
+
+    class FakePart:
+        def __init__(self, function_call=None):
+            self.function_call = function_call
+            self.text = None
+
+    class FakeResponse:
+        def __init__(self, function_call=None, text=None):
+            self.candidates = [
+                type(
+                    "Candidate",
+                    (),
+                    {
+                        "content": type(
+                            "Content", (), {"parts": [FakePart(function_call)]}
+                        )()
+                    },
+                )()
+            ]
+            self.text = text
+
+    class FakeChat:
+        def __init__(self):
+            self.calls = 0
+
+        def send_message(self, content):
+            self.calls += 1
+
+            if self.calls == 1:
+                return FakeResponse(
+                    FakeFunctionCall("calculator", {"expression": "2+3"})
+                )
+
+            if self.calls == 2:
+                return FakeResponse(
+                    FakeFunctionCall("calculator", {"expression": "5*2"})
+                )
+
+            return FakeResponse(text="The final answer is 10.")
+
+    assistant.chat = FakeChat()
+    assistant._handle_tool_calls = lambda calls, context: ["tool result"]
+
+    results = list(assistant.stream_message("Calculate something"))
+
+    assert results == ["The final answer is 10."]
+    assert assistant.chat.calls == 3

@@ -101,3 +101,68 @@ def test_function_call_is_rejected():
 def test_variable_is_rejected():
     with pytest.raises(ValueError):
         calculate("x + 5")
+
+
+import pytest
+
+from assistant.tools.calculator import calculate
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("2 + 3 * 4", 14),
+        ("-5 + 10", 5),
+        ("2 ** 8", 256),
+        ("10 // 3", 3),
+        ("10 % 3", 1),
+    ],
+)
+def test_valid_expressions(expression, expected):
+    assert calculate(expression) == expected
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "10 / 0",
+        "2 ** 1000",
+        "1e100",
+        "True + 1",
+        "__import__('os')",
+        "x + 1",
+        "",
+    ],
+)
+def test_invalid_expressions(expression):
+    with pytest.raises((ValueError, ZeroDivisionError)):
+        calculate(expression)
+
+
+def test_rejects_non_string_input():
+    with pytest.raises(ValueError):
+        calculate(None)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "9999999999999",
+        "1e309",
+        "(-1) ** 0.5",
+        "1 / 0",
+        "0 ** -1",
+        "2 ** 101",
+        "1 + " * 100,
+    ],
+)
+def test_rejects_unsafe_or_invalid_calculations(expression):
+    with pytest.raises((ValueError, ZeroDivisionError, OverflowError)):
+        calculate(expression)
+
+
+def test_rejects_excessively_nested_expression():
+    expression = "-" * 30 + "1"
+
+    with pytest.raises(ValueError):
+        calculate(expression)
