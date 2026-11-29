@@ -296,36 +296,58 @@ class AIAssistant(BaseAssistant):
 
             response_parts = []
             context = PolicyContext()
-            # First Gemini response
+
+            MAX_TOOL_ROUNDS = 5
+            tool_rounds = 0
+
             response = self.chat.send_message(prompt)
 
-            parts = response.candidates[0].content.parts
+            while True:
+                candidates = getattr(response, "candidates", None) or []
 
-            function_calls = [
-                part.function_call for part in parts if part.function_call
-            ]
+                parts = (
+                    candidates[0].content.parts
+                    if candidates and candidates[0].content
+                    else []
+                )
 
-            # If Gemini answered without using a tool
-            if not function_calls:
-                text = response.text or ""
+                function_calls = [
+                    part.function_call
+                    for part in parts
+                    if getattr(part, "function_call", None)
+                ]
 
-                if text:
-                    response_parts.append(text)
-                    yield text
+                # Gemini has finished responding.
+                if not function_calls:
+                    final_text = response.text or ""
 
-            # Gemini requested a tool
-            else:
-                tool_responses = self._handle_tool_calls(function_calls, context)
+                    if final_text:
+                        response_parts.append(final_text)
+                        yield final_text
 
-                # Send tool results back to Gemini
-                final_response = self.chat.send_message(tool_responses)
+                    break
 
-                text = final_response.text or ""
+                # Stop if the maximum number of rounds is reached.
+                if tool_rounds >= MAX_TOOL_ROUNDS:
+                    error_message = (
+                        "I reached the maximum number of tool calls "
+                        "for this request."
+                    )
 
-                if text:
-                    response_parts.append(text)
-                    yield text
+                    response_parts.append(error_message)
+                    yield error_message
+                    break
 
+                # Execute tools using the same PolicyContext.
+                tool_responses = self._handle_tool_calls(
+                    function_calls,
+                    context,
+                )
+
+                response = self.chat.send_message(tool_responses)
+                tool_rounds += 1
+
+            # Save the complete assistant response.
             response_text = "".join(response_parts)
 
             self.memory.add_message(

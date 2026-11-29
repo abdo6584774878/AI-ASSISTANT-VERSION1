@@ -30,10 +30,11 @@ def test_web_search_returns_clean_results(monkeypatch):
         def __init__(self, api_key):
             assert api_key == "test-key"
 
-        def search(self, query, search_depth, max_results):
+        def search(self, query, search_depth, max_results, timeout):
             assert query == "Python"
             assert search_depth == "basic"
             assert max_results == 5
+            assert timeout == 10
 
             return {
                 "results": [
@@ -70,7 +71,8 @@ def test_web_search_truncates_content(monkeypatch):
         def __init__(self, api_key):
             assert api_key == "test-key"
 
-        def search(self, query, search_depth, max_results):
+        def search(self, query, search_depth, max_results, timeout):
+            assert timeout == 10
             return {
                 "results": [
                     {
@@ -99,7 +101,8 @@ def test_web_search_returns_source(monkeypatch):
         def __init__(self, api_key):
             assert api_key == "test-key"
 
-        def search(self, query, search_depth, max_results):
+        def search(self, query, search_depth, max_results, timeout):
+            assert timeout == 10
             return {
                 "results": [
                     {
@@ -125,3 +128,29 @@ def test_web_search_returns_source(monkeypatch):
             "content": "Python is a programming language.",
         }
     ]
+
+
+def test_web_search_uses_timeout(monkeypatch):
+    from assistant.tools.web import web_search
+
+    captured = {}
+
+    class FakeTavilyClient:
+        def __init__(self, api_key):
+            assert api_key == "test-key"
+
+        def search(self, **kwargs):
+            captured.update(kwargs)
+            return {"results": []}
+
+    monkeypatch.setenv("TAVILY_API_KEY", "test-key")
+
+    monkeypatch.setattr(
+        "assistant.tools.web.TavilyClient",
+        FakeTavilyClient,
+    )
+
+    web_search("Python security")
+
+    assert captured["timeout"] == 10
+    assert captured["max_results"] == 5

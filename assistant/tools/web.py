@@ -39,6 +39,7 @@ def web_search(query):
         query=query,
         search_depth="basic",
         max_results=5,
+        timeout=10,
     )
 
     cleaned_results = []

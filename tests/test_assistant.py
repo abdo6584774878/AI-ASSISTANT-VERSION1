@@ -1225,3 +1225,153 @@ def test_stream_message_handles_multiple_tool_rounds():
 
     assert results == ["The final answer is 10."]
     assert assistant.chat.calls == 3
+
+
+def test_stream_message_creates_new_context_per_request():
+    assistant = object.__new__(AIAssistant)
+
+    class FakeMemory:
+        def search_memories(self, message):
+            return []
+
+        def add_message(self, *args):
+            pass
+
+        def get_conversation(self, conversation_id):
+            return None
+
+    assistant.memory = FakeMemory()
+    assistant.conversation_id = 1
+
+    class FakeFunctionCall:
+        name = "calculator"
+        args = {"expression": "2+3"}
+
+    class FakePart:
+        function_call = FakeFunctionCall()
+
+    class FakeContent:
+        parts = [FakePart()]
+
+    class FakeCandidate:
+        content = FakeContent()
+
+    class FakeResponse:
+        candidates = [FakeCandidate()]
+        text = None
+
+    class FakeFinalResponse:
+        candidates = []
+        text = "Done."
+
+    class FakeChat:
+        def send_message(self, content):
+            if isinstance(content, str):
+                return FakeResponse()
+
+            return FakeFinalResponse()
+
+    assistant.chat = FakeChat()
+
+    contexts = []
+
+    def fake_handle_tool_calls(function_calls, context):
+        contexts.append(context)
+        return ["fake tool response"]
+
+    assistant._handle_tool_calls = fake_handle_tool_calls
+
+    list(assistant.stream_message("First request"))
+    list(assistant.stream_message("Second request"))
+
+    assert len(contexts) == 2
+    assert contexts[0] is not contexts[1]
+
+
+def test_quota_persists_across_stream_message_rounds():
+    from assistant.tools.policy import PolicyContext, PolicyEngine
+
+    assistant = object.__new__(AIAssistant)
+
+    class FakeMemory:
+        def add_message(self, *args):
+            pass
+
+        def get_conversation(self, conversation_id):
+            return None
+
+    assistant.memory = FakeMemory()
+    assistant.conversation_id = 1
+    assistant.build_memory_context = lambda message: ""
+    assistant.should_extract_memories = lambda message: False
+
+    class FakeFunctionCall:
+        def __init__(self):
+            self.name = "calculator"
+            self.args = {"expression": "2+3"}
+
+    class FakePart:
+        def __init__(self):
+            self.function_call = FakeFunctionCall()
+
+    class FakeContent:
+        parts = [FakePart() for _ in range(5)]
+
+    class FakeCandidate:
+        content = FakeContent()
+
+    class FakeResponse:
+        candidates = [FakeCandidate()]
+        text = None
+
+    class FakeFinalResponse:
+        candidates = []
+        text = "Finished."
+
+    class FakeChat:
+        def __init__(self):
+            self.rounds = 0
+
+        def send_message(self, content):
+            if isinstance(content, str):
+                return FakeResponse()
+
+            self.rounds += 1
+
+            if self.rounds >= 5:
+                return FakeFinalResponse()
+
+            return FakeResponse()
+
+    assistant.chat = FakeChat()
+
+    engine = PolicyEngine()
+    contexts = []
+    decisions = []
+
+    def fake_handle_tool_calls(function_calls, context):
+        contexts.append(context)
+
+        for function_call in function_calls:
+            decision = engine.check(
+                function_call.name,
+                function_call.args,
+                context,
+            )
+            decisions.append(decision.allowed)
+
+        return ["fake tool response"]
+
+    assistant._handle_tool_calls = fake_handle_tool_calls
+
+    list(assistant.stream_message("Test quota persistence"))
+
+    assert len(contexts) == 5
+    assert all(context is contexts[0] for context in contexts)
+
+    assert len(decisions) == 25
+    assert sum(decisions) == 20
+    assert decisions[:20] == [True] * 20
+    assert decisions[20:] == [False] * 5
+
+    assert contexts[0].call_counts["calculator"] == 20

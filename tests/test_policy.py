@@ -266,3 +266,29 @@ def test_call_limits_are_isolated_between_tasks():
         {"expression": "2 + 2"},
         context_b,
     ).allowed
+
+
+def test_quota_persists_across_tool_call_rounds():
+    from assistant.tools.policy import PolicyContext, PolicyEngine
+
+    engine = PolicyEngine()
+    context = PolicyContext()
+
+    # Calculator quota is 20 calls per request.
+    for _ in range(20):
+        decision = engine.check(
+            "calculator",
+            {"expression": "2+3"},
+            context,
+        )
+        assert decision.allowed is True
+
+    # The 21st call must be rejected.
+    decision = engine.check(
+        "calculator",
+        {"expression": "2+3"},
+        context,
+    )
+
+    assert decision.allowed is False
+    assert context.call_counts["calculator"] == 20
