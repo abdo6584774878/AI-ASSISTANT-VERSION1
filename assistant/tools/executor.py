@@ -4,6 +4,10 @@ from assistant.tools.policy import (
     PolicyEngine,
     ToolPolicyError,
 )
+from assistant.tools.input_limits import (
+    validate_tool_input,
+    ToolInputError,
+)
 from assistant.tools.output_limits import validate_tool_output, ToolOutputError
 from assistant.tools.worker import run_tool_isolated
 
@@ -20,7 +24,9 @@ def execute_tool(name, arguments, context: PolicyContext):
 
     if name not in TOOLS:
         raise ToolPolicyError(f"Tool '{name}' is not registered.")
-
+    
+    validate_tool_input(arguments)
+    
     try:
         result = run_tool_isolated(
             name,
@@ -33,5 +39,5 @@ def execute_tool(name, arguments, context: PolicyContext):
     except TimeoutError:
         raise
 
-    except RuntimeError, ToolOutputError:
+    except (RuntimeError, ToolOutputError):
         raise
