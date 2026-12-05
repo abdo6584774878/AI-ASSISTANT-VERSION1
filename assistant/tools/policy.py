@@ -1,8 +1,9 @@
 import ast
 import json
-
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
+from platform import node
 from uuid import uuid4
 
 
@@ -132,6 +133,7 @@ class PolicyEngine:
 
         if len(value) > rules["max_length"]:
             return "Calculator expression is too long."
+        
 
         try:
             tree = ast.parse(value, mode="eval")
@@ -166,12 +168,15 @@ class PolicyEngine:
             if isinstance(node, ast.Constant):
                 if isinstance(node.value, bool):
                     return "Boolean values are not permitted."
+            
 
                 if not isinstance(node.value, (int, float)):
                     return "Only numeric values are permitted."
-
+                if isinstance(node.value, float) and not math.isfinite(node.value):
+                    return "Numeric value must be finite."
                 if abs(node.value) > 1e12:
                     return "Numeric value exceeds the permitted limit."
+                
 
             # Prevent enormous or nested exponent calculations.
             if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):

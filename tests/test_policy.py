@@ -292,3 +292,43 @@ def test_quota_persists_across_tool_call_rounds():
 
     assert decision.allowed is False
     assert context.call_counts["calculator"] == 20
+
+
+def test_math_expression_rejects_nan():
+    engine = PolicyEngine()
+    context = PolicyContext()
+
+    decision = engine.check(
+        "calculator",
+        {"expression": "1e999"},
+        context,
+    )
+
+    assert decision.allowed is False
+
+
+def test_math_expression_rejects_infinity():
+    engine = PolicyEngine()
+    context = PolicyContext()
+
+    decision = engine.check(
+        "calculator",
+        {"expression": "1e999 + 1"},
+        context,
+    )
+
+    assert decision.allowed is False
+
+
+def test_math_expression_rejects_non_finite_float():
+    engine = PolicyEngine()
+    context = PolicyContext()
+
+    decision = engine.check(
+        "calculator",
+        {"expression": "1e999"},
+        context,
+    )
+
+    assert decision.allowed is False
+    assert "finite" in decision.reason.lower()
