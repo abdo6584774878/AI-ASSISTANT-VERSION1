@@ -3,7 +3,7 @@ import pytest
 from assistant.tools import TOOLS
 from assistant.tools.executor import execute_tool
 from assistant.tools.policy import PolicyContext, ToolPolicyError
-
+from assistant.tools import executor
 
 def test_tools_registry_contains_calculator():
     assert "calculator" in TOOLS
@@ -45,11 +45,17 @@ def test_execute_unknown_tool():
 def test_execute_tool_passes_arguments(monkeypatch):
     captured = {}
 
-    def fake_calculator(expression):
-        captured["expression"] = expression
+    def fake_worker(name, arguments, timeout):
+        captured["name"] = name
+        captured["arguments"] = arguments
+        captured["timeout"] = timeout
         return 42
 
-    monkeypatch.setitem(TOOLS, "calculator", fake_calculator)
+    monkeypatch.setattr(
+        executor,
+        "run_tool_isolated",
+        fake_worker,
+    )
 
     result = execute_tool(
         "calculator",
@@ -57,7 +63,9 @@ def test_execute_tool_passes_arguments(monkeypatch):
         PolicyContext(),
     )
 
-    assert captured["expression"] == "6 * 7"
+    assert captured["name"] == "calculator"
+    assert captured["arguments"] == {"expression": "6 * 7"}
+    assert captured["timeout"] == executor.TOOL_TIMEOUT
     assert result == 42
 
 

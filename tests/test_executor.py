@@ -45,14 +45,19 @@ from assistant.tools import executor
 from assistant.tools.policy import PolicyContext
 
 
-def test_failed_execution_still_consumes_quota():
+def test_failed_execution_still_consumes_quota(monkeypatch):
     context = PolicyContext()
 
-    with patch.dict(
-        executor.TOOLS,
-        {"datetime": lambda: (_ for _ in ()).throw(RuntimeError("failure"))},
-    ):
-        with pytest.raises(RuntimeError):
-            executor.execute_tool("datetime", {}, context)
+    def failing_worker(name, arguments, timeout):
+        raise RuntimeError("failure")
+
+    monkeypatch.setattr(
+        executor,
+        "run_tool_isolated",
+        failing_worker,
+    )
+
+    with pytest.raises(RuntimeError, match="failure"):
+        executor.execute_tool("datetime", {}, context)
 
     assert context.call_counts["datetime"] == 1
