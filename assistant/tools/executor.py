@@ -1,7 +1,12 @@
 from assistant.tools import TOOLS
 from assistant.tools.policy import PolicyContext, PolicyEngine, ToolPolicyError
+from assistant.tools.output_limits import (
+    validate_tool_output,
+)
 
 policy_engine = PolicyEngine()
+
+
 
 
 def execute_tool(name, arguments, context: PolicyContext):
@@ -15,4 +20,6 @@ def execute_tool(name, arguments, context: PolicyContext):
     if tool is None:
         raise ToolPolicyError(f"Tool '{name}' is not registered.")
 
-    return tool(**arguments)
+    result = tool(**arguments)
+
+    return validate_tool_output(result)
